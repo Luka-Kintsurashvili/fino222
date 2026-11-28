@@ -1,86 +1,76 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
 
-// Browser-native speech-to-text (Web Speech API) — no backend, no extra API cost.
-interface SpeechRecognitionResultLike {
-  isFinal: boolean;
-  0: { transcript: string };
-}
-interface SpeechRecognitionEventLike {
-  resultIndex: number;
-  results: ArrayLike<SpeechRecognitionResultLike>;
-}
-interface SpeechRecognitionLike {
-  lang: string;
-  interimResults: boolean;
-  continuous: boolean;
-  onresult: ((e: SpeechRecognitionEventLike) => void) | null;
-  onend: (() => void) | null;
-  onerror: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-}
-
-function getRecognitionCtor(): (new () => SpeechRecognitionLike) | null {
-  const w = window as unknown as Record<string, unknown>;
-  return (w.SpeechRecognition || w.webkitSpeechRecognition || null) as (new () => SpeechRecognitionLike) | null;
-}
-
-// Recognition always runs in English — Chrome's Georgian speech-to-text was unreliable in
-// testing — while Fino's system prompt always replies in Georgian regardless of input language.
-// The raw transcript is still often garbled (mishears merchant names, amounts, phone numbers),
-// so before handing it off we run it through clean-voice-transcript, which asks the model for
-// its best guess at what was actually said rather than sending the raw ASR output straight in.
+// Real microphone capture (MediaRecorder) sent to transcribe-voice (OpenAI Whisper, with a
+// vocabulary-hint prompt) instead of the browser's free built-in speech recognition, which had
+// no way to be told about app-specific words like "lari" and regularly misheard them. The
+// transcript then goes through clean-voice-transcript as a second pass for anything still off.
 export function useVoiceInput(onFinalTranscript: (text: string) => void) {
   const [listening, setListening] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
-  const [supported, setSupported] = useState(true);
-  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const [supported] = useState(() => !!(navigator.mediaDevices?.getUserMedia && window.MediaRecorder));
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const streamRef = useRef<MediaStream | null>(null);
 
-  useEffect(() => {
-    setSupported(getRecognitionCtor() !== null);
-  }, []);
+  const processRecording = useCallback(
+    async (blob: Blob) => {
+      setAnalyzing(true);
+      try {
+        const form = new FormData();
+        form.append("audio", blob, "voice.webm");
+        const { data: transcribed, error: transcribeError } = await supabase.functions.invoke<{ transcript?: string }>(
+          "transcribe-voice",
+          { body: form }
+        );
+        const raw = !transcribeError && transcribed?.transcript ? transcribed.transcript : "";
+        if (!raw) return;
+
+        const { data: cleaned, error: cleanError } = await supabase.functions.invoke<{ cleaned?: string }>("clean-voice-transcript", {
+          body: { transcript: raw },
+        });
+        onFinalTranscript(!cleanError && cleaned?.cleaned ? cleaned.cleaned : raw);
+      } finally {
+        setAnalyzing(false);
+      }
+    },
+    [onFinalTranscript]
+  );
+
+  const start = useCallback(async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      streamRef.current = stream;
+      chunksRef.current = [];
+
+      const recorder = new MediaRecorder(stream);
+      recorder.ondataavailable = (e) => {
+        if (e.data.size > 0) chunksRef.current.push(e.data);
+      };
+      recorder.onstop = () => {
+        streamRef.current?.getTracks().forEach((t) => t.stop());
+        streamRef.current = null;
+        const blob = new Blob(chunksRef.current, { type: recorder.mimeType || "audio/webm" });
+        chunksRef.current = [];
+        if (blob.size > 0) void processRecording(blob);
+      };
+
+      recorderRef.current = recorder;
+      recorder.start();
+      setListening(true);
+    } catch {
+      setListening(false);
+    }
+  }, [processRecording]);
 
   const stop = useCallback(() => {
-    recognitionRef.current?.stop();
+    recorderRef.current?.stop();
+    setListening(false);
   }, []);
-
-  const start = useCallback(() => {
-    const Ctor = getRecognitionCtor();
-    if (!Ctor) {
-      setSupported(false);
-      return;
-    }
-    const recognition = new Ctor();
-    recognition.lang = "en-US";
-    recognition.interimResults = false;
-    recognition.continuous = false;
-
-    recognition.onresult = (e) => {
-      const last = e.results[e.results.length - 1];
-      const raw = last?.isFinal ? last[0].transcript.trim() : "";
-      if (!raw) return;
-
-      setAnalyzing(true);
-      supabase.functions
-        .invoke<{ cleaned?: string }>("clean-voice-transcript", { body: { transcript: raw } })
-        .then(({ data, error }) => {
-          onFinalTranscript(error || !data?.cleaned ? raw : data.cleaned);
-        })
-        .catch(() => onFinalTranscript(raw))
-        .finally(() => setAnalyzing(false));
-    };
-    recognition.onend = () => setListening(false);
-    recognition.onerror = () => setListening(false);
-
-    recognitionRef.current = recognition;
-    setListening(true);
-    recognition.start();
-  }, [onFinalTranscript]);
 
   const toggle = useCallback(() => {
     if (listening) stop();
-    else start();
+    else void start();
   }, [listening, start, stop]);
 
   return { listening, analyzing, supported, toggle };
