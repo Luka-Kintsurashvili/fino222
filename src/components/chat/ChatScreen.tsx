@@ -100,13 +100,13 @@ export function ChatScreen() {
         {messages.map((m) => (
           <div key={m.id} className={`flex w-full flex-col ${m.role === "user" ? "items-end" : "items-start"}`}>
             {m.role === "user" ? (
-              <div className={`max-w-[85%] rounded-3xl px-4 py-2.5 text-sm leading-relaxed bg-gradient-to-br ${meta.gradient} text-white`}>
-                <p className="whitespace-pre-wrap">{m.text}</p>
+              <div className={`max-w-[85%] rounded-3xl px-4 py-2.5 text-sm leading-relaxed break-words bg-gradient-to-br ${meta.gradient} text-white`}>
+                <p className="whitespace-pre-wrap break-words">{m.text}</p>
               </div>
             ) : (
               <div className="flex w-full max-w-[92%] gap-2.5">
                 <FinoFace size={24} expression={MODE_EXPRESSION[mode]} bg={`bg-gradient-to-br ${meta.gradient}`} className="mt-0.5 shrink-0" />
-                <div className="min-w-0 flex-1 pt-0.5 text-sm leading-relaxed text-text-primary">
+                <div className="min-w-0 flex-1 overflow-hidden break-words pt-0.5 text-sm leading-relaxed text-text-primary">
                   <MarkdownText text={m.text} />
                 </div>
               </div>

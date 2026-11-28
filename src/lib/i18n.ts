@@ -56,7 +56,7 @@ export const translations = {
   actionChargePaid: { ka: "გადახდილია {amount} ₾ — {merchant}-სთვის.", en: "Paid {amount} ₾ to {merchant}." },
   actionAutoDeclined: { ka: "{merchant}-მა სცადა გადახდევინება — ავტომატურად უარყოფილია, ადრე დაბლოკილი გაქვს.", en: "{merchant} tried to charge you — automatically declined, you already blocked them." },
   actionHeldChargePrompt: { ka: "{merchant} ცდილობს {amount} ₾ ჩამოგჭრას. გადავიხადო თუ გამოვტოვო?", en: "{merchant} is trying to charge {amount} ₾. Pay or skip?" },
-  actionCryptoBought: { ka: "ნაყიდია {sol} SOL — {amount} ₾-ად (Solana devnet). ნახე ნამდვილ ტრანზაქციაში: {link}", en: "Bought {sol} SOL for {amount} ₾ (Solana devnet). See the real transaction: {link}" },
+  actionCryptoBought: { ka: "ნაყიდია {sol} SOL — {amount} ₾-ად (Solana devnet). [ნახე რეალურ ტრანზაქციაში]({link})", en: "Bought {sol} SOL for {amount} ₾ (Solana devnet). [View the real transaction]({link})" },
   draftDetectedBody: {
     ka: "ეს არის ჩანაწერი, ჯერ არ არის დამატებული — შეამოწმე დეტალები და დაამტკიცე, თუ სწორია.",
     en: "This is a draft, not yet added — review the details and approve it if it looks right.",

@@ -2,26 +2,36 @@ import type { ReactNode } from "react";
 
 const NUMBERED_RE = /^\d+\.\s+/;
 const BULLET_RE = /^[-•]\s+/;
-const URL_RE = /(https?:\/\/\S+)/;
+// Matches **bold**, [link text](url), or a bare https:// URL — in that priority order.
+const TOKEN_RE = /(\*\*[^*]+\*\*|\[[^\]]+\]\(https?:\/\/[^\s)]+\)|https?:\/\/\S+)/;
+const MD_LINK_RE = /^\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)$/;
 
 function parseInline(text: string, keyPrefix: string): ReactNode[] {
-  return text.split(/(\*\*[^*]+\*\*)/g).flatMap((part, i) => {
+  return text.split(TOKEN_RE).map((part, i) => {
     if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
-      return [
+      return (
         <strong key={`${keyPrefix}-${i}`} className="font-semibold text-text-primary">
           {part.slice(2, -2)}
-        </strong>,
-      ];
+        </strong>
+      );
     }
-    return part.split(URL_RE).map((chunk, ci) =>
-      URL_RE.test(chunk) ? (
-        <a key={`${keyPrefix}-${i}-${ci}`} href={chunk} target="_blank" rel="noreferrer" className="text-accent underline">
-          {chunk}
+    const mdLink = part.match(MD_LINK_RE);
+    if (mdLink) {
+      return (
+        <a key={`${keyPrefix}-${i}`} href={mdLink[2]} target="_blank" rel="noreferrer" className="text-accent underline">
+          {mdLink[1]}
         </a>
-      ) : (
-        <span key={`${keyPrefix}-${i}-${ci}`}>{chunk}</span>
-      )
-    );
+      );
+    }
+    if (/^https?:\/\//.test(part)) {
+      // A bare long URL (no markdown link syntax) still needs to be breakable, or it blows out the bubble's width.
+      return (
+        <a key={`${keyPrefix}-${i}`} href={part} target="_blank" rel="noreferrer" className="break-all text-accent underline">
+          {part}
+        </a>
+      );
+    }
+    return <span key={`${keyPrefix}-${i}`}>{part}</span>;
   });
 }
 
@@ -55,7 +65,7 @@ export function MarkdownText({ text }: { text: string }) {
         }
 
         return (
-          <p key={bi} className="whitespace-pre-wrap">
+          <p key={bi} className="whitespace-pre-wrap break-words">
             {parseInline(block, `${bi}`)}
           </p>
         );
