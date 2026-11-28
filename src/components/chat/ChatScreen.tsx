@@ -54,8 +54,8 @@ export function ChatScreen() {
     openSheet(action.target, action.draft);
   }
 
-  function handleResolve(action: PendingActionCard, approve: boolean) {
-    resolveAction(action, approve);
+  function handleResolve(action: PendingActionCard, approve: boolean, accountId?: string) {
+    resolveAction(action, approve, accountId);
   }
 
   const meta = CHAT_MODE_META[mode];

@@ -126,8 +126,9 @@ export interface ResolveResult {
   receipt?: { type: PendingActionType; amount?: number; merchant?: string; recipientName?: string; newBalance?: number };
 }
 
-/** Called ONLY from approve-action, which the UI hits directly — never reachable from the chat/LLM path. */
-export async function approvePendingAction(supabase: SupabaseClient, userId: string, actionId: string): Promise<ResolveResult> {
+/** Called ONLY from approve-action, which the UI hits directly — never reachable from the chat/LLM path.
+ * `accountId` is the card the user picked on the approval card; falls back to the account the action was proposed against if omitted. */
+export async function approvePendingAction(supabase: SupabaseClient, userId: string, actionId: string, accountId?: string): Promise<ResolveResult> {
   const { data: row, error } = await supabase.from("pending_actions").select("*").eq("id", actionId).eq("user_id", userId).maybeSingle();
   if (error) return { error: error.message };
   if (!row) return { error: "Action not found." };
@@ -146,7 +147,10 @@ export async function approvePendingAction(supabase: SupabaseClient, userId: str
 
   // transfer and held_charge both debit the account on approval.
   const amount = row.amount as number;
-  const { data: account, error: acctError } = await supabase.from("bank_accounts").select("id, balance").eq("id", row.from_account_id).maybeSingle();
+  const sourceAccountId = accountId ?? row.from_account_id;
+  // Scoped to userId even though RLS already enforces it — a chosen accountId comes straight from
+  // the client, so this is the one place that must re-verify it's actually this user's own card.
+  const { data: account, error: acctError } = await supabase.from("bank_accounts").select("id, balance").eq("id", sourceAccountId).eq("user_id", userId).maybeSingle();
   if (acctError || !account) return { error: "Source account not found." };
   if (account.balance < amount) return { error: `Insufficient balance — only ${account.balance} GEL available.` };
 

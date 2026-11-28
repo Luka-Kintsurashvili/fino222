@@ -268,9 +268,9 @@ export function useFinoChat() {
     await persistMessage(note);
   }
 
-  /** Called directly from the Approve/Skip buttons — never goes through the chat model. */
-  async function resolveAction(action: PendingActionCard, approve: boolean) {
-    const { data, error: fnError } = await supabase.functions.invoke(approve ? "approve-action" : "reject-action", { body: { actionId: action.id } });
+  /** Called directly from the Approve/Skip buttons — never goes through the chat model. `accountId` is the card the user picked on the approval card, if any. */
+  async function resolveAction(action: PendingActionCard, approve: boolean, accountId?: string) {
+    const { data, error: fnError } = await supabase.functions.invoke(approve ? "approve-action" : "reject-action", { body: { actionId: action.id, accountId } });
     if (fnError) {
       const body = fnError instanceof Object && "context" in fnError && (fnError as { context?: Response }).context instanceof Response
         ? await (fnError as { context: Response }).context.clone().json().catch(() => null)

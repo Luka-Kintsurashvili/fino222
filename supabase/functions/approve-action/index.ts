@@ -23,9 +23,10 @@ Deno.serve(async (req: Request) => {
 
     const body = await req.json().catch(() => ({}));
     const actionId = typeof body.actionId === "string" ? body.actionId : "";
+    const accountId = typeof body.accountId === "string" ? body.accountId : undefined;
     if (!actionId) return jsonError("actionId is required", 400);
 
-    const result = await approvePendingAction(supabase, user.id, actionId);
+    const result = await approvePendingAction(supabase, user.id, actionId, accountId);
     if (result.error) return jsonError(result.error, 400);
 
     return jsonOk({ receipt: result.receipt });
