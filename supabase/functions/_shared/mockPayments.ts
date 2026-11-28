@@ -5,8 +5,18 @@
 // call the `propose*`/`trigger*` functions below; there is deliberately no `execute`
 // or `approve` export here that a tool handler could reach.
 
-import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
+import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
 import type { PendingActionCard, PendingActionType } from "./tools.ts";
+
+let adminClient: SupabaseClient | null = null;
+/** Service-role client — ONLY for the one case where we must look across users (resolving a
+ * phone number to a real Fino account). Never used for anything a user's own RLS-scoped client can do. */
+function getAdminClient(): SupabaseClient {
+  if (!adminClient) {
+    adminClient = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+  }
+  return adminClient;
+}
 
 export const PER_ACTION_LIMIT_GEL = 200;
 
@@ -54,6 +64,43 @@ async function getMainAccount(supabase: SupabaseClient, userId: string) {
   return data as { id: string; balance: number; nickname: string } | null;
 }
 
+interface RealRecipient {
+  userId: string;
+  accountId: string;
+  displayName: string;
+}
+
+/** Resolves a phone number to a REAL registered Fino user, server-side only — never exposes
+ * anything about another user beyond what's needed to route a transfer to their own account. */
+async function findRealUserByPhone(phoneQuery: string, excludeUserId: string): Promise<RealRecipient | null> {
+  const digits = digitsOnly(phoneQuery);
+  if (digits.length < 7) return null; // too short to be a real phone number — avoid accidental matches
+
+  const admin = getAdminClient();
+  const { data: profiles } = await admin.from("profiles").select("user_id, phone");
+  // Substring match, same tolerance as findContacts — handles a query with or without the country code.
+  const match = (profiles ?? []).find((p) => {
+    if (p.user_id === excludeUserId) return false;
+    const stored = digitsOnly(p.phone ?? "");
+    return stored.includes(digits) || digits.includes(stored);
+  });
+  if (!match) return null;
+
+  const { data: account } = await admin
+    .from("bank_accounts")
+    .select("id")
+    .eq("user_id", match.user_id)
+    .order("created_at", { ascending: true })
+    .limit(1)
+    .maybeSingle();
+  if (!account) return null; // registered a phone but has no account to receive into yet
+
+  const { data: userRes } = await admin.auth.admin.getUserById(match.user_id);
+  const displayName = (userRes?.user?.user_metadata?.full_name as string | undefined) || "Fino-ს მომხმარებელი";
+
+  return { userId: match.user_id, accountId: account.id, displayName };
+}
+
 interface ProposeResult {
   error?: string;
   card?: PendingActionCard;
@@ -70,13 +117,28 @@ export async function proposeTransfer(
     return { error: `Error: ${amount} GEL is over the ${PER_ACTION_LIMIT_GEL} GEL per-action limit. Propose a smaller amount, or tell the user to do this one from the Wallet tab directly.` };
   }
 
-  const matches = findContacts(recipientQuery);
-  if (matches.length === 0) {
-    return { error: `Error: no contact matching "${recipientQuery}" was found by name or phone number. Ask the user for the exact name or number.` };
-  }
-  if (matches.length > 1) {
-    const listing = matches.map((m) => `${m.name} (${m.phone})`).join(", ");
-    return { error: `Ambiguous recipient — more than one contact matches "${recipientQuery}": ${listing}. Ask the user which one they mean, or ask for the phone number directly, before proposing anything.` };
+  // A phone number is checked against REAL registered Fino users first — it's unambiguous,
+  // and sending to an actual account is the whole point. Falls back to the mock contact book
+  // (by name or by a number that isn't anyone's real registered phone).
+  const digits = digitsOnly(recipientQuery);
+  const realRecipient = digits.length >= 7 ? await findRealUserByPhone(recipientQuery, userId) : null;
+
+  let recipientName: string;
+  let recipientUserId: string | null = null;
+
+  if (realRecipient) {
+    recipientName = realRecipient.displayName;
+    recipientUserId = realRecipient.userId;
+  } else {
+    const matches = findContacts(recipientQuery);
+    if (matches.length === 0) {
+      return { error: `Error: no contact matching "${recipientQuery}" was found by name or phone number, and no registered Fino user has that number. Ask the user for the exact name or number.` };
+    }
+    if (matches.length > 1) {
+      const listing = matches.map((m) => `${m.name} (${m.phone})`).join(", ");
+      return { error: `Ambiguous recipient — more than one contact matches "${recipientQuery}": ${listing}. Ask the user which one they mean, or ask for the phone number directly, before proposing anything.` };
+    }
+    recipientName = matches[0].name;
   }
 
   const account = await getMainAccount(supabase, userId);
@@ -89,7 +151,8 @@ export async function proposeTransfer(
       user_id: userId,
       type: "transfer",
       amount,
-      recipient_name: matches[0].name,
+      recipient_name: recipientName,
+      recipient_user_id: recipientUserId,
       reason: reason ?? null,
       from_account_id: account.id,
     })
@@ -187,6 +250,29 @@ export async function approvePendingAction(supabase: SupabaseClient, userId: str
   const note = row.type === "transfer" ? `გადარიცხვა — ${row.recipient_name}` : (row.merchant as string);
   const { error: txError } = await supabase.from("transactions").insert({ user_id: userId, type: "expense", amount, category: "other", note });
   if (txError) console.error("Failed to record transaction for approved action:", txError.message);
+
+  // A transfer to a REAL registered Fino user actually credits their account too — real
+  // money movement between two Fino users, not just a debit into the void.
+  if (row.type === "transfer" && row.recipient_user_id) {
+    const admin = getAdminClient();
+    const { data: recipientAccount } = await admin
+      .from("bank_accounts")
+      .select("id, balance")
+      .eq("user_id", row.recipient_user_id)
+      .order("created_at", { ascending: true })
+      .limit(1)
+      .maybeSingle();
+    if (recipientAccount) {
+      await admin.from("bank_accounts").update({ balance: recipientAccount.balance + amount }).eq("id", recipientAccount.id);
+      await admin.from("transactions").insert({
+        user_id: row.recipient_user_id,
+        type: "income",
+        amount,
+        category: "other",
+        note: `გადმორიცხვა მიღებულია${row.reason ? ` — ${row.reason}` : ""}`,
+      });
+    }
+  }
 
   await markResolved(supabase, actionId, "approved");
   return {

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Navigate } from "react-router-dom";
 import { CircleAlert, CircleCheck, Brain, X } from "lucide-react";
 import { SubPageHeader } from "@/components/ui/SubPageHeader";
@@ -63,11 +63,22 @@ function ProfileForm() {
   const { user } = useAuth();
   const currentName = (user?.user_metadata?.full_name as string | undefined) || "";
   const [fullName, setFullName] = useState(currentName);
+  const [phone, setPhone] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const initial = (fullName || user?.email || "?").charAt(0).toUpperCase();
+
+  useEffect(() => {
+    if (!user) return;
+    supabase
+      .from("profiles")
+      .select("phone")
+      .eq("user_id", user.id)
+      .maybeSingle()
+      .then(({ data }) => setPhone(data?.phone ?? ""));
+  }, [user]);
 
   async function handleSave() {
     setError(null);
@@ -77,9 +88,13 @@ function ProfileForm() {
       return;
     }
     setSaving(true);
-    const { error } = await supabase.auth.updateUser({ data: { full_name: fullName.trim() } });
+    const { error: nameError } = await supabase.auth.updateUser({ data: { full_name: fullName.trim() } });
+    const { error: phoneError } = phone.trim()
+      ? await supabase.from("profiles").upsert({ user_id: user!.id, phone: phone.trim(), updated_at: new Date().toISOString() })
+      : { error: null };
     setSaving(false);
-    if (error) setError(error.message);
+    if (nameError) setError(nameError.message);
+    else if (phoneError) setError(phoneError.message.includes("duplicate") ? "ეს ნომერი უკვე სხვა ანგარიშზეა დაკავშირებული" : phoneError.message);
     else setNotice("პროფილი განახლდა");
   }
 
@@ -99,6 +114,8 @@ function ProfileForm() {
 
       <Card className="space-y-4">
         <TextField label="სახელი გვარი" value={fullName} onChange={setFullName} placeholder="შენი სახელი" />
+        <TextField label="ტელეფონის ნომერი" value={phone} onChange={setPhone} placeholder="+995 5XX XX XX XX" />
+        <p className="-mt-2 text-xs text-text-muted">სხვებს შეუძლიათ ამ ნომრით ფულის გამოგზავნა შენთვის, ჩატის საშუალებით.</p>
         <label className="block">
           <span className="mb-2 block text-sm font-medium text-text-secondary">ელფოსტა</span>
           <div className="rounded-xl border border-border bg-bg-elevated px-4 py-3 text-sm text-text-muted">
