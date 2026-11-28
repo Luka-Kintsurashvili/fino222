@@ -158,6 +158,7 @@ export const translations = {
   accountNicknamePlaceholder: { ka: "მაგ. ჩემი ბარათი", en: "e.g. My card" },
   balance: { ka: "ბალანსი", en: "Balance" },
   expenses: { ka: "ხარჯები", en: "Expenses" },
+  transactionsTitle: { ka: "ტრანზაქციები", en: "Transactions" },
   noExpenses: { ka: "ჯერ არ არის დამატებული ხარჯი", en: "No expenses added yet" },
   amount: { ka: "თანხა", en: "Amount" },
   graphsTileSubtitle: { ka: "შემოსავალი, ხარჯები და დანაზოგი", en: "Income, expenses, and savings" },

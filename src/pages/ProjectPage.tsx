@@ -75,7 +75,7 @@ function ProjectDetail({ id }: { id: string | undefined }) {
         </button>
       </div>
 
-      <TransactionList expenses={projectExpenses} onDelete={removeTransaction} />
+      <TransactionList transactions={projectExpenses} onDelete={removeTransaction} />
 
       <Button variant="danger" className="w-full" onClick={() => removeProject(project.id)}>
         <Trash2 size={16} />

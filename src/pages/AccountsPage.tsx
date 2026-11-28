@@ -44,7 +44,7 @@ export function AccountsPage() {
 function AccountsContent() {
   const { t } = useLanguage();
   const { accounts, totalBalance, loading: accountsLoading, refresh: refreshAccounts } = useAccounts();
-  const { expenses, removeTransaction, updateTransactionProject, refresh: refreshTransactions, loading: txLoading } = useTransactions();
+  const { transactions, expenses, removeTransaction, updateTransactionProject, refresh: refreshTransactions, loading: txLoading } = useTransactions();
   const { projects, addProject, spentByProject, loading: projectsLoading } = useProjects(expenses);
   const { status: tbcStatus, connect: connectTbc, sync: syncTbc } = useTbcConnection();
   const { openDrawer } = useChartDrawer();
@@ -158,7 +158,7 @@ function AccountsContent() {
           <ProjectList projects={projects} spentByProject={spentByProject} />
 
           <div className="flex items-center justify-between">
-            <h2 className="text-lg font-bold text-text-primary">{t("expenses")}</h2>
+            <h2 className="text-lg font-bold text-text-primary">{t("transactionsTitle")}</h2>
             <button
               onClick={tbcConnected ? handleSync : handleConnect}
               disabled={syncing}
@@ -187,7 +187,7 @@ function AccountsContent() {
             </div>
           )}
 
-          <TransactionList expenses={expenses} onDelete={removeTransaction} projects={projects} onAssignProject={updateTransactionProject} />
+          <TransactionList transactions={transactions} onDelete={removeTransaction} projects={projects} onAssignProject={updateTransactionProject} />
         </>
       )}
 
