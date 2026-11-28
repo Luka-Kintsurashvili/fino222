@@ -119,6 +119,40 @@ async function createFundHandler(supabase: SupabaseClient, userId: string, input
   };
 }
 
+async function addToFundHandler(supabase: SupabaseClient, userId: string, input: Record<string, unknown>): Promise<ToolResult> {
+  const nameQuery = typeof input.fund_name === "string" ? input.fund_name.trim() : "";
+  const amount = typeof input.amount === "number" ? input.amount : 0;
+
+  if (!nameQuery) return { summary: "Error: fund_name is required." };
+  if (amount <= 0) return { summary: "Error: amount must be a positive number." };
+
+  const { data: funds, error: fundsError } = await supabase.from("funds").select("id, name, saved_amount, target_amount").eq("user_id", userId);
+  if (fundsError) return { summary: `Error reading goals: ${fundsError.message}` };
+  if (!funds || funds.length === 0) {
+    return { summary: "The user has no savings goals yet — use create_fund first if they want to start one." };
+  }
+
+  const matches = funds.filter((f) => f.name.toLowerCase().includes(nameQuery.toLowerCase()));
+  if (matches.length === 0) {
+    const names = funds.map((f) => f.name).join(", ");
+    return { summary: `No goal matching "${nameQuery}" was found. The user's actual goals are: ${names}. Ask which one they mean, or offer to create a new one with create_fund.` };
+  }
+  if (matches.length > 1) {
+    const names = matches.map((f) => f.name).join(", ");
+    return { summary: `Ambiguous — more than one goal matches "${nameQuery}": ${names}. Ask the user which one before adding anything.` };
+  }
+
+  const fund = matches[0];
+  const newSaved = fund.saved_amount + amount;
+  const { error: updateError } = await supabase.from("funds").update({ saved_amount: newSaved }).eq("id", fund.id);
+  if (updateError) return { summary: `Error updating goal: ${updateError.message}` };
+
+  return {
+    summary: `Added ${amount} GEL to "${fund.name}" — now at ${newSaved} of ${fund.target_amount} GEL. This only moves the goal's tracked progress, same as the "+" button on the Goals page — it does not touch any bank account balance.`,
+    action: { target: "funds", label: "View goal" },
+  };
+}
+
 async function setRecurringBillHandler(supabase: SupabaseClient, userId: string, input: Record<string, unknown>): Promise<ToolResult> {
   const name = typeof input.name === "string" ? input.name.trim() : "";
   const amount = typeof input.amount === "number" ? input.amount : 0;
@@ -542,6 +576,20 @@ export const TOOLS: ToolDefinition[] = [
       required: ["name", "target_amount"],
     },
     handler: createFundHandler,
+  },
+  {
+    name: "add_to_fund",
+    description:
+      "Adds money to an EXISTING savings goal's tracked progress — e.g. 'put 20 GEL toward my vacation fund', 'transfer 50 lari into my emergency fund'. This only moves the goal's own saved-amount tracker (the same as the '+' button on the Goals page) — it does NOT debit any bank account, since goals are just a progress tracker, not a real sub-account. Never use create_fund for this — that makes a brand new goal instead of adding to one that already exists. If no goal matches the name, this tool lists the user's real goal names — relay those, don't guess which one they meant.",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        fund_name: { type: "STRING", description: "The existing goal's name (or part of it) as the user said it." },
+        amount: { type: "NUMBER", description: "The amount in GEL to add to the goal's progress." },
+      },
+      required: ["fund_name", "amount"],
+    },
+    handler: addToFundHandler,
   },
   {
     name: "set_recurring_bill",
