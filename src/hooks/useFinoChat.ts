@@ -78,7 +78,10 @@ export function useFinoChat() {
     setHistoryLoaded(false);
 
     async function fetchHistory() {
-      return supabase.from("chat_messages").select("*").order("created_at", { ascending: true }).limit(100);
+      // Newest 100, not oldest 100 — ascending+limit was silently cutting off every message
+      // past the first 100 ever sent, so a long-running chat never showed anything recent.
+      const { data, error } = await supabase.from("chat_messages").select("*").order("created_at", { ascending: false }).limit(100);
+      return { data: data ? [...data].reverse() : data, error };
     }
 
     async function loadHistory() {
