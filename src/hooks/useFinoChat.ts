@@ -189,9 +189,12 @@ export function useFinoChat() {
 
   async function persistMessage(message: ChatMessage) {
     if (!user || !isSupabaseConfigured) return;
+    // Pass the client-generated id through explicitly, so the DB row's id matches the one
+    // held in React state — otherwise a later update-by-id (e.g. settling a resolved action
+    // card) targets an id that was never actually written and silently matches nothing.
     const { error: insertError } = await supabase
       .from("chat_messages")
-      .insert({ user_id: user.id, role: message.role, text: message.text, action: message.action ?? null });
+      .insert({ id: message.id, user_id: user.id, role: message.role, text: message.text, action: message.action ?? null });
     if (insertError) console.error("Failed to persist chat message:", insertError.message);
   }
 

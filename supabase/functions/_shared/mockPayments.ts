@@ -238,6 +238,13 @@ export async function approvePendingAction(supabase: SupabaseClient, userId: str
   if (row.type === "subscription_cancel") {
     const { error: blockError } = await supabase.from("merchant_blocklist").insert({ user_id: userId, merchant: row.merchant });
     if (blockError) return { error: blockError.message };
+
+    // A blocked merchant can never charge again, so a matching calendar entry for it is now
+    // stale — clean up both tables a bill could have been added to.
+    const merchant = row.merchant as string;
+    await supabase.from("calendar_payments").delete().eq("user_id", userId).ilike("name", `%${merchant}%`);
+    await supabase.from("reminders").delete().eq("user_id", userId).ilike("label", `%${merchant}%`);
+
     await markResolved(supabase, actionId, "approved");
     return { receipt: { type: "subscription_cancel", merchant: row.merchant } };
   }
