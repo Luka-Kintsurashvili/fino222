@@ -1,10 +1,11 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
-import { Send, ArrowRight } from "lucide-react";
+import { Send, ArrowRight, Mic } from "lucide-react";
 import { FinoFace } from "@/components/ui/FinoFace";
 import { MarkdownText } from "@/components/chat/MarkdownText";
 import { useLanguage } from "@/lib/LanguageContext";
 import { useFinoChat, type ChatAction, type PendingActionCard } from "@/hooks/useFinoChat";
+import { useVoiceInput } from "@/hooks/useVoiceInput";
 import { useQuickSheet } from "@/lib/QuickSheetContext";
 import { useChartDrawer } from "@/lib/ChartDrawerContext";
 import { CHAT_MODE_META, type ChatMode } from "@/lib/chatModes";
@@ -27,13 +28,22 @@ const MODE_EXPRESSION: Record<ChatMode, "content" | "hype" | "roast"> = {
 };
 
 export function ChatScreen() {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const { mode, messages, historyLoaded, input, setInput, loading, error, sendMessage, showSuggestions, resolveAction, triggerDemoCharge } = useFinoChat();
   const { openSheet } = useQuickSheet();
   const { openDrawer } = useChartDrawer();
   const navigate = useNavigate();
   const location = useLocation();
   const endRef = useRef<HTMLDivElement>(null);
+
+  const handleVoiceTranscript = useCallback(
+    (text: string) => {
+      if (text) sendMessage(text);
+    },
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+  const { listening, supported: voiceSupported, toggle: toggleVoice } = useVoiceInput(language, handleVoiceTranscript);
 
   useEffect(() => {
     const prefill = (location.state as { prefillInput?: string } | null)?.prefillInput;
@@ -160,10 +170,22 @@ export function ChatScreen() {
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && sendMessage(input)}
-            placeholder={t("chatPlaceholder")}
-            disabled={loading}
+            placeholder={listening ? t("chatListening") : t("chatPlaceholder")}
+            disabled={loading || listening}
             className="w-full bg-transparent text-sm text-text-primary outline-none placeholder:text-text-muted disabled:opacity-60"
           />
+          {voiceSupported && (
+            <button
+              onClick={toggleVoice}
+              disabled={loading}
+              title={listening ? t("chatListening") : undefined}
+              className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-40 ${
+                listening ? "animate-pulse bg-danger text-white" : "bg-surface text-text-secondary hover:text-text-primary"
+              }`}
+            >
+              <Mic size={15} />
+            </button>
+          )}
           <button
             onClick={() => sendMessage(input)}
             disabled={loading || !input.trim()}
