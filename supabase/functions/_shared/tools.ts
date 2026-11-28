@@ -453,14 +453,14 @@ async function checkStoreDiscountsHandler(supabase: SupabaseClient, _userId: str
 }
 
 async function sendMoneyHandler(supabase: SupabaseClient, userId: string, input: Record<string, unknown>): Promise<ToolResult> {
-  const recipientName = typeof input.recipient_name === "string" ? input.recipient_name.trim() : "";
+  const recipientQuery = typeof input.recipient === "string" ? input.recipient.trim() : "";
   const amount = typeof input.amount === "number" ? input.amount : 0;
   const reason = typeof input.reason === "string" ? input.reason : undefined;
 
-  if (!recipientName) return { summary: "Error: recipient_name is required." };
+  if (!recipientQuery) return { summary: "Error: recipient is required." };
   if (amount <= 0) return { summary: "Error: amount must be a positive number." };
 
-  const result = await proposeTransfer(supabase, userId, { recipientName, amount, reason });
+  const result = await proposeTransfer(supabase, userId, { recipientQuery, amount, reason });
   if (result.error) return { summary: result.error };
 
   return {
@@ -486,15 +486,15 @@ export const TOOLS: ToolDefinition[] = [
   {
     name: "send_money",
     description:
-      "Proposes sending money to a contact by name. This only DRAFTS the transfer for the user to approve or skip on a card in the UI — never say the money was sent, because it hasn't been, and you have no tool to execute or confirm it. Use this when the user asks to send/pay/transfer money to someone by name, e.g. 'send Mirian 20 GEL for pizza'. If the name matches more than one contact, this tool will say so — ask the user which person they mean, then call it again with the fuller name.",
+      "Proposes sending money to a contact by name OR by phone number. This only DRAFTS the transfer for the user to approve or skip on a card in the UI — never say the money was sent, because it hasn't been, and you have no tool to execute or confirm it. Use this when the user asks to send/pay/transfer money to someone, e.g. 'send Mirian 20 GEL for pizza' or 'send 20 GEL to +995 555 12 34 56'. A phone number is always unambiguous; a name might not be. If the name matches more than one contact, this tool will say so and list each match's phone number — ask the user which person they mean (or for the number directly), then call it again with the fuller name or the number.",
     parameters: {
       type: "OBJECT",
       properties: {
-        recipient_name: { type: "STRING", description: "The contact's name as the user said it — can be a first name only; the tool resolves it against the user's contacts." },
+        recipient: { type: "STRING", description: "The contact's name (can be a first name only) or phone number, as the user said it — the tool resolves it against the user's contacts." },
         amount: { type: "NUMBER", description: "The amount in GEL to send." },
         reason: { type: "STRING", description: "A short reason/note for the transfer, if the user gave one, e.g. 'pizza'.", nullable: true },
       },
-      required: ["recipient_name", "amount"],
+      required: ["recipient", "amount"],
     },
     handler: sendMoneyHandler,
   },

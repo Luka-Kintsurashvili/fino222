@@ -10,15 +10,36 @@ import type { PendingActionCard, PendingActionType } from "./tools.ts";
 
 export const PER_ACTION_LIMIT_GEL = 200;
 
+export interface MockContact {
+  name: string;
+  /** Georgian mobile number — real Georgian banking apps already let you send by number, so this isn't a stretch. */
+  phone: string;
+}
+
 // Seeded, fictional contact book — two "მირიან"s on purpose, so a bare first-name
 // match is ambiguous and the agent has to ask instead of guessing who gets the money.
-// Georgian script, since that's what users actually type (the app's system prompt and UI are in Georgian).
-export const MOCK_CONTACTS = ["მირიან ბერიძე", "მირიან ლომიძე", "ნიკა გელაშვილი", "ანა ტაბატაძე"];
+// Georgian script for names, since that's what users actually type (the app's system prompt and UI are in Georgian).
+export const MOCK_CONTACTS: MockContact[] = [
+  { name: "მირიან ბერიძე", phone: "+995 555 12 34 56" },
+  { name: "მირიან ლომიძე", phone: "+995 555 98 76 54" },
+  { name: "ნიკა გელაშვილი", phone: "+995 599 11 22 33" },
+  { name: "ანა ტაბატაძე", phone: "+995 577 44 55 66" },
+];
 
-export function findContacts(query: string): string[] {
+function digitsOnly(s: string): string {
+  return s.replace(/\D/g, "");
+}
+
+/** Matches by name substring OR phone number (any formatting) — a number is always unambiguous, unlike a name. */
+export function findContacts(query: string): MockContact[] {
   const q = query.trim().toLowerCase();
   if (!q) return [];
-  return MOCK_CONTACTS.filter((name) => name.toLowerCase().includes(q));
+  const qDigits = digitsOnly(query);
+  return MOCK_CONTACTS.filter((c) => {
+    if (c.name.toLowerCase().includes(q)) return true;
+    if (qDigits.length >= 4 && digitsOnly(c.phone).includes(qDigits)) return true;
+    return false;
+  });
 }
 
 async function getMainAccount(supabase: SupabaseClient, userId: string) {
@@ -41,18 +62,21 @@ interface ProposeResult {
 export async function proposeTransfer(
   supabase: SupabaseClient,
   userId: string,
-  input: { recipientName: string; amount: number; reason?: string }
+  input: { recipientQuery: string; amount: number; reason?: string }
 ): Promise<ProposeResult> {
-  const { recipientName, amount, reason } = input;
+  const { recipientQuery, amount, reason } = input;
   if (amount <= 0) return { error: "Error: amount must be a positive number." };
   if (amount > PER_ACTION_LIMIT_GEL) {
     return { error: `Error: ${amount} GEL is over the ${PER_ACTION_LIMIT_GEL} GEL per-action limit. Propose a smaller amount, or tell the user to do this one from the Wallet tab directly.` };
   }
 
-  const matches = findContacts(recipientName);
-  if (matches.length === 0) return { error: `Error: no contact matching "${recipientName}" was found. Ask the user for the exact name.` };
+  const matches = findContacts(recipientQuery);
+  if (matches.length === 0) {
+    return { error: `Error: no contact matching "${recipientQuery}" was found by name or phone number. Ask the user for the exact name or number.` };
+  }
   if (matches.length > 1) {
-    return { error: `Ambiguous recipient — more than one contact matches "${recipientName}": ${matches.join(", ")}. Ask the user which one they mean before proposing anything.` };
+    const listing = matches.map((m) => `${m.name} (${m.phone})`).join(", ");
+    return { error: `Ambiguous recipient — more than one contact matches "${recipientQuery}": ${listing}. Ask the user which one they mean, or ask for the phone number directly, before proposing anything.` };
   }
 
   const account = await getMainAccount(supabase, userId);
@@ -65,7 +89,7 @@ export async function proposeTransfer(
       user_id: userId,
       type: "transfer",
       amount,
-      recipient_name: matches[0],
+      recipient_name: matches[0].name,
       reason: reason ?? null,
       from_account_id: account.id,
     })
