@@ -7,6 +7,7 @@
 
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
 import type { PendingActionCard, PendingActionType } from "./tools.ts";
+import { executeCryptoBuy } from "./solana.ts";
 
 let adminClient: SupabaseClient | null = null;
 /** Service-role client — ONLY for the one case where we must look across users (resolving a
@@ -52,7 +53,7 @@ export function findContacts(query: string): MockContact[] {
   });
 }
 
-async function getMainAccount(supabase: SupabaseClient, userId: string) {
+export async function getMainAccount(supabase: SupabaseClient, userId: string) {
   const { data, error } = await supabase
     .from("bank_accounts")
     .select("id, balance, nickname")
@@ -210,7 +211,16 @@ export async function triggerHeldCharge(
 
 export interface ResolveResult {
   error?: string;
-  receipt?: { type: PendingActionType; amount?: number; merchant?: string; recipientName?: string; newBalance?: number };
+  receipt?: {
+    type: PendingActionType;
+    amount?: number;
+    merchant?: string;
+    recipientName?: string;
+    newBalance?: number;
+    solAmount?: number;
+    txSignature?: string;
+    explorerUrl?: string;
+  };
 }
 
 /** Called ONLY from approve-action, which the UI hits directly — never reachable from the chat/LLM path.
@@ -232,7 +242,7 @@ export async function approvePendingAction(supabase: SupabaseClient, userId: str
     return { receipt: { type: "subscription_cancel", merchant: row.merchant } };
   }
 
-  // transfer and held_charge both debit the account on approval.
+  // transfer, held_charge and crypto_buy all debit the account on approval.
   const amount = row.amount as number;
   const sourceAccountId = accountId ?? row.from_account_id;
   // Scoped to userId even though RLS already enforces it — a chosen accountId comes straight from
@@ -241,13 +251,25 @@ export async function approvePendingAction(supabase: SupabaseClient, userId: str
   if (acctError || !account) return { error: "Source account not found." };
   if (account.balance < amount) return { error: `Insufficient balance — only ${account.balance} GEL available.` };
 
+  let cryptoReceipt: { solAmount: number; txSignature: string; explorerUrl: string } | undefined;
+  if (row.type === "crypto_buy") {
+    const result = await executeCryptoBuy(userId, amount);
+    if (result.error) return { error: result.error };
+    cryptoReceipt = result.receipt!;
+  }
+
   const newBalance = account.balance - amount;
   const { error: debitError } = await supabase.from("bank_accounts").update({ balance: newBalance }).eq("id", account.id);
   if (debitError) return { error: debitError.message };
 
   // Mirror every real money movement into the regular expense list, so it shows up in the
   // Wallet tab and counts toward budgets/history — not just a silent balance change.
-  const note = row.type === "transfer" ? `გადარიცხვა — ${row.recipient_name}` : (row.merchant as string);
+  const note =
+    row.type === "transfer"
+      ? `გადარიცხვა — ${row.recipient_name}`
+      : row.type === "crypto_buy"
+        ? `SOL ყიდვა — ${cryptoReceipt!.solAmount.toFixed(5)} SOL (devnet)`
+        : (row.merchant as string);
   const { error: txError } = await supabase.from("transactions").insert({ user_id: userId, type: "expense", amount, category: "other", note });
   if (txError) console.error("Failed to record transaction for approved action:", txError.message);
 
@@ -282,6 +304,9 @@ export async function approvePendingAction(supabase: SupabaseClient, userId: str
       merchant: row.merchant ?? undefined,
       recipientName: row.recipient_name ?? undefined,
       newBalance,
+      solAmount: cryptoReceipt?.solAmount,
+      txSignature: cryptoReceipt?.txSignature,
+      explorerUrl: cryptoReceipt?.explorerUrl,
     },
   };
 }

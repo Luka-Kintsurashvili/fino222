@@ -19,7 +19,7 @@ function daysUntil(dueDate: string): number {
   return Math.ceil((new Date(dueDate).getTime() - new Date(today).getTime()) / 86_400_000);
 }
 
-export type PendingActionType = "transfer" | "subscription_cancel" | "held_charge";
+export type PendingActionType = "transfer" | "subscription_cancel" | "held_charge" | "crypto_buy";
 
 export interface PendingActionCard {
   id: string;
@@ -295,13 +295,21 @@ export function useFinoChat() {
       return;
     }
 
-    const receipt = data?.receipt as { type: PendingActionType; amount?: number; merchant?: string; recipientName?: string; newBalance?: number } | undefined;
+    const receipt = data?.receipt as
+      | { type: PendingActionType; amount?: number; merchant?: string; recipientName?: string; newBalance?: number; solAmount?: number; txSignature?: string; explorerUrl?: string }
+      | undefined;
     if (receipt?.type === "subscription_cancel") {
       await appendAssistantNote(t("actionMerchantBlocked").replace("{merchant}", receipt.merchant ?? ""));
     } else if (receipt?.type === "transfer") {
       await appendAssistantNote(t("actionTransferSent").replace("{amount}", String(receipt.amount)).replace("{name}", receipt.recipientName ?? ""));
     } else if (receipt?.type === "held_charge") {
       await appendAssistantNote(t("actionChargePaid").replace("{merchant}", receipt.merchant ?? "").replace("{amount}", String(receipt.amount)));
+    } else if (receipt?.type === "crypto_buy") {
+      const text = t("actionCryptoBought")
+        .replace("{sol}", receipt.solAmount?.toFixed(5) ?? "")
+        .replace("{amount}", String(receipt.amount))
+        .replace("{link}", receipt.explorerUrl ?? "");
+      await appendAssistantNote(text);
     }
     refreshAccounts();
   }

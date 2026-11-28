@@ -10,10 +10,11 @@ import { scoreApplicant, type ApplicantInput, type Region, type EmploymentType, 
 import { detectRecurringPayments } from "./recurringDetect.ts";
 import { detectFrequentStores } from "./discountMatch.ts";
 import { proposeTransfer, proposeSubscriptionCancel } from "./mockPayments.ts";
+import { proposeCryptoBuy } from "./solana.ts";
 
 export type TileTarget = "funds" | "calendar" | "loan" | "networth" | "budget" | "credit";
 
-export type PendingActionType = "transfer" | "subscription_cancel" | "held_charge";
+export type PendingActionType = "transfer" | "subscription_cancel" | "held_charge" | "crypto_buy";
 
 /** A money-moving action awaiting an explicit approve/skip tap — the chat model can only ever propose one of these, never resolve it. */
 export interface PendingActionCard {
@@ -516,6 +517,19 @@ async function cancelSubscriptionHandler(supabase: SupabaseClient, userId: strin
   };
 }
 
+async function buyCryptoHandler(supabase: SupabaseClient, userId: string, input: Record<string, unknown>): Promise<ToolResult> {
+  const amountGel = typeof input.amount_gel === "number" ? input.amount_gel : 0;
+  if (amountGel <= 0) return { summary: "Error: amount_gel must be a positive number." };
+
+  const result = await proposeCryptoBuy(supabase, userId, { amountGel });
+  if (result.error) return { summary: result.error };
+
+  return {
+    summary: `Proposed buying ${result.card!.merchant} of SOL for ${amountGel} GEL, at the live market rate, on Solana's devnet (real test tokens, zero real value). This is only a draft — nothing has been bought yet. Tell the user to approve or skip it on the card, and never say it was bought.`,
+    action: { pendingAction: result.card },
+  };
+}
+
 export const TOOLS: ToolDefinition[] = [
   {
     name: "send_money",
@@ -544,6 +558,19 @@ export const TOOLS: ToolDefinition[] = [
       required: ["merchant"],
     },
     handler: cancelSubscriptionHandler,
+  },
+  {
+    name: "buy_crypto",
+    description:
+      "Proposes buying Solana (SOL) with GEL at the live market rate, on Solana's real devnet (test tokens with zero real value — not real money, but a real on-chain transaction). This only DRAFTS the purchase for the user to approve or skip on a card — never say it was bought, because nothing happens until they tap approve. Use this when the user asks to buy crypto, buy Solana, or buy SOL.",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        amount_gel: { type: "NUMBER", description: "The amount in GEL to spend buying SOL." },
+      },
+      required: ["amount_gel"],
+    },
+    handler: buyCryptoHandler,
   },
   {
     name: "add_calendar_reminder",

@@ -2,17 +2,26 @@ import type { ReactNode } from "react";
 
 const NUMBERED_RE = /^\d+\.\s+/;
 const BULLET_RE = /^[-•]\s+/;
+const URL_RE = /(https?:\/\/\S+)/;
 
 function parseInline(text: string, keyPrefix: string): ReactNode[] {
-  return text.split(/(\*\*[^*]+\*\*)/g).map((part, i) => {
+  return text.split(/(\*\*[^*]+\*\*)/g).flatMap((part, i) => {
     if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
-      return (
+      return [
         <strong key={`${keyPrefix}-${i}`} className="font-semibold text-text-primary">
           {part.slice(2, -2)}
-        </strong>
-      );
+        </strong>,
+      ];
     }
-    return <span key={`${keyPrefix}-${i}`}>{part}</span>;
+    return part.split(URL_RE).map((chunk, ci) =>
+      URL_RE.test(chunk) ? (
+        <a key={`${keyPrefix}-${i}-${ci}`} href={chunk} target="_blank" rel="noreferrer" className="text-accent underline">
+          {chunk}
+        </a>
+      ) : (
+        <span key={`${keyPrefix}-${i}-${ci}`}>{chunk}</span>
+      )
+    );
   });
 }
 

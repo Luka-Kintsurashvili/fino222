@@ -4,7 +4,7 @@ import { useLanguage } from "@/lib/LanguageContext";
 import { useAccounts } from "@/hooks/useAccounts";
 import type { PendingActionCard } from "@/hooks/useFinoChat";
 
-const MONEY_MOVING_TYPES = new Set(["transfer", "held_charge"]);
+const MONEY_MOVING_TYPES = new Set(["transfer", "held_charge", "crypto_buy"]);
 
 export function PendingActionCardView({
   action,
