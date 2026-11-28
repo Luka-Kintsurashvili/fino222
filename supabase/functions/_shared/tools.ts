@@ -9,14 +9,30 @@ import { BUDGET_RULES, seedAmountsFromRule } from "./budgetMath.ts";
 import { scoreApplicant, type ApplicantInput, type Region, type EmploymentType, type CreditHistory, type LoanCurrency } from "./creditRisk.ts";
 import { detectRecurringPayments } from "./recurringDetect.ts";
 import { detectFrequentStores } from "./discountMatch.ts";
+import { proposeTransfer, proposeSubscriptionCancel } from "./mockPayments.ts";
 
 export type TileTarget = "funds" | "calendar" | "loan" | "networth" | "budget" | "credit";
 
+export type PendingActionType = "transfer" | "subscription_cancel" | "held_charge";
+
+/** A money-moving action awaiting an explicit approve/skip tap — the chat model can only ever propose one of these, never resolve it. */
+export interface PendingActionCard {
+  id: string;
+  type: PendingActionType;
+  amount?: number;
+  merchant?: string;
+  recipientName?: string;
+  reason?: string;
+  expiresAt: string;
+}
+
 export interface ChatAction {
-  target: TileTarget;
-  label: string;
+  target?: TileTarget;
+  label?: string;
   /** A drafted recurring-payment suggestion for the user to review and approve — never auto-saved. */
   draft?: { name: string; amount: number; day_of_month: number };
+  /** Rendered as an Approve/Skip card; resolved by calling approve-action/reject-action directly, never through the chat model. */
+  pendingAction?: PendingActionCard;
 }
 
 export interface ToolResult {
@@ -413,7 +429,65 @@ async function checkStoreDiscountsHandler(supabase: SupabaseClient, _userId: str
   };
 }
 
+async function sendMoneyHandler(supabase: SupabaseClient, userId: string, input: Record<string, unknown>): Promise<ToolResult> {
+  const recipientName = typeof input.recipient_name === "string" ? input.recipient_name.trim() : "";
+  const amount = typeof input.amount === "number" ? input.amount : 0;
+  const reason = typeof input.reason === "string" ? input.reason : undefined;
+
+  if (!recipientName) return { summary: "Error: recipient_name is required." };
+  if (amount <= 0) return { summary: "Error: amount must be a positive number." };
+
+  const result = await proposeTransfer(supabase, userId, { recipientName, amount, reason });
+  if (result.error) return { summary: result.error };
+
+  return {
+    summary: `Proposed sending ${amount} GEL to ${result.card!.recipientName}${reason ? ` for ${reason}` : ""}. This is only a draft — it has NOT been sent. Tell the user to approve or skip it on the card, and never say it was sent.`,
+    action: { pendingAction: result.card },
+  };
+}
+
+async function cancelSubscriptionHandler(supabase: SupabaseClient, userId: string, input: Record<string, unknown>): Promise<ToolResult> {
+  const merchant = typeof input.merchant === "string" ? input.merchant.trim() : "";
+  if (!merchant) return { summary: "Error: merchant is required." };
+
+  const result = await proposeSubscriptionCancel(supabase, userId, { merchant });
+  if (result.error) return { summary: result.error };
+
+  return {
+    summary: `Proposed blocking ${merchant} so it can never charge this account again. This is only a draft — it has NOT been canceled yet. Tell the user to approve or skip it on the card, and never say it's canceled.`,
+    action: { pendingAction: result.card },
+  };
+}
+
 export const TOOLS: ToolDefinition[] = [
+  {
+    name: "send_money",
+    description:
+      "Proposes sending money to a contact by name. This only DRAFTS the transfer for the user to approve or skip on a card in the UI — never say the money was sent, because it hasn't been, and you have no tool to execute or confirm it. Use this when the user asks to send/pay/transfer money to someone by name, e.g. 'send Mirian 20 GEL for pizza'. If the name matches more than one contact, this tool will say so — ask the user which person they mean, then call it again with the fuller name.",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        recipient_name: { type: "STRING", description: "The contact's name as the user said it — can be a first name only; the tool resolves it against the user's contacts." },
+        amount: { type: "NUMBER", description: "The amount in GEL to send." },
+        reason: { type: "STRING", description: "A short reason/note for the transfer, if the user gave one, e.g. 'pizza'.", nullable: true },
+      },
+      required: ["recipient_name", "amount"],
+    },
+    handler: sendMoneyHandler,
+  },
+  {
+    name: "cancel_subscription",
+    description:
+      "Proposes blocking a merchant (e.g. a subscription like Netflix or Spotify) so it can never charge this account again. This only DRAFTS the block for the user to approve or skip on a card — never say it's canceled, because nothing happens until they tap approve. Use this when the user asks to cancel, stop, or block a subscription or recurring charge they no longer want.",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        merchant: { type: "STRING", description: "The merchant/subscription name to block, e.g. 'Netflix'." },
+      },
+      required: ["merchant"],
+    },
+    handler: cancelSubscriptionHandler,
+  },
   {
     name: "add_calendar_reminder",
     description:

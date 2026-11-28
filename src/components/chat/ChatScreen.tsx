@@ -4,12 +4,15 @@ import { Send, ArrowRight } from "lucide-react";
 import { FinoFace } from "@/components/ui/FinoFace";
 import { MarkdownText } from "@/components/chat/MarkdownText";
 import { useLanguage } from "@/lib/LanguageContext";
-import { useFinoChat, type ChatAction } from "@/hooks/useFinoChat";
+import { useFinoChat, type ChatAction, type PendingActionCard } from "@/hooks/useFinoChat";
 import { useQuickSheet } from "@/lib/QuickSheetContext";
 import { useChartDrawer } from "@/lib/ChartDrawerContext";
 import { CHAT_MODE_META, type ChatMode } from "@/lib/chatModes";
+import { PendingActionCardView } from "@/components/chat/PendingActionCardView";
 
-const TARGET_ROUTES: Record<Exclude<ChatAction["target"], "networth">, string> = {
+type NavTarget = Exclude<NonNullable<ChatAction["target"]>, "networth">;
+
+const TARGET_ROUTES: Record<NavTarget, string> = {
   funds: "/funds",
   calendar: "/calendar",
   loan: "/wallet",
@@ -25,7 +28,7 @@ const MODE_EXPRESSION: Record<ChatMode, "content" | "hype" | "roast"> = {
 
 export function ChatScreen() {
   const { t } = useLanguage();
-  const { mode, messages, historyLoaded, input, setInput, loading, error, sendMessage, showSuggestions } = useFinoChat();
+  const { mode, messages, historyLoaded, input, setInput, loading, error, sendMessage, showSuggestions, resolveAction, triggerDemoCharge } = useFinoChat();
   const { openSheet } = useQuickSheet();
   const { openDrawer } = useChartDrawer();
   const navigate = useNavigate();
@@ -42,12 +45,17 @@ export function ChatScreen() {
   }, []);
 
   function handleActionClick(action: ChatAction) {
+    if (!action.target) return;
     if (action.target === "networth") {
       openDrawer("networth");
       return;
     }
-    navigate(TARGET_ROUTES[action.target]);
+    navigate(TARGET_ROUTES[action.target as NavTarget]);
     openSheet(action.target, action.draft);
+  }
+
+  function handleResolve(action: PendingActionCard, approve: boolean) {
+    resolveAction(action, approve);
   }
 
   const meta = CHAT_MODE_META[mode];
@@ -73,6 +81,21 @@ export function ChatScreen() {
     <div className="flex h-[calc(100dvh-3.5rem)] flex-col px-4 pb-4 pt-3">
       <div className={`pointer-events-none fixed -top-16 left-1/2 h-40 w-72 -translate-x-1/2 rounded-full bg-gradient-to-br ${meta.gradient} opacity-15 blur-3xl transition-colors duration-500`} />
 
+      {/* Demo controls only — simulate a merchant trying to charge right now. Subtle, not part of the pitch, but kept tappable on purpose.
+          Netflix: use AFTER canceling it in chat, to show the auto-decline. Gym: use on its own, to show the live "pay or skip?" card. */}
+      <button
+        aria-hidden
+        title="Demo: trigger Netflix charge (already blocked)"
+        onClick={() => triggerDemoCharge("Netflix", 25)}
+        className="fixed right-3 top-3 z-10 h-4 w-4 rounded-full bg-text-muted/20 active:bg-text-muted/40"
+      />
+      <button
+        aria-hidden
+        title="Demo: trigger Gym charge (not blocked — live approve/skip)"
+        onClick={() => triggerDemoCharge("Gym", 80)}
+        className="fixed right-10 top-3 z-10 h-4 w-4 rounded-full bg-text-muted/20 active:bg-text-muted/40"
+      />
+
       <div className="relative flex-1 space-y-5 overflow-y-auto pb-3">
         {messages.map((m) => (
           <div key={m.id} className={`flex w-full flex-col ${m.role === "user" ? "items-end" : "items-start"}`}>
@@ -88,7 +111,8 @@ export function ChatScreen() {
                 </div>
               </div>
             )}
-            {m.action && (
+            {m.action?.pendingAction && <PendingActionCardView action={m.action.pendingAction} onResolve={handleResolve} />}
+            {m.action?.target && m.action.label && (
               <button
                 onClick={() => handleActionClick(m.action!)}
                 className="ml-8 mt-2 flex items-center gap-1 rounded-full border border-accent/40 bg-accent-soft px-3 py-1.5 text-xs font-semibold text-accent hover:border-accent/70"

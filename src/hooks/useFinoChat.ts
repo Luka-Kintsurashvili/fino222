@@ -19,11 +19,27 @@ function daysUntil(dueDate: string): number {
   return Math.ceil((new Date(dueDate).getTime() - new Date(today).getTime()) / 86_400_000);
 }
 
+export type PendingActionType = "transfer" | "subscription_cancel" | "held_charge";
+
+export interface PendingActionCard {
+  id: string;
+  type: PendingActionType;
+  amount?: number;
+  merchant?: string;
+  recipientName?: string;
+  reason?: string;
+  expiresAt: string;
+  /** Set locally once resolved, so the card stops showing Approve/Skip. */
+  status?: "pending" | "approved" | "rejected";
+}
+
 export interface ChatAction {
-  target: "funds" | "calendar" | "loan" | "networth" | "budget" | "credit";
-  label: string;
+  target?: "funds" | "calendar" | "loan" | "networth" | "budget" | "credit";
+  label?: string;
   /** A drafted recurring-payment suggestion to pre-fill for review — the user must still save it themselves. */
   draft?: { name: string; amount: number; day_of_month: number };
+  /** Rendered as an Approve/Skip card; resolved by calling approve-action/reject-action directly, never through the chat model. */
+  pendingAction?: PendingActionCard;
 }
 
 export interface ChatMessage {
@@ -47,7 +63,7 @@ export function useFinoChat() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const { totalBalance } = useAccounts();
+  const { totalBalance, refresh: refreshAccounts } = useAccounts();
   const { transactions, expenses, expensesByCategory } = useTransactions();
   const { funds } = useFunds();
   const { liquidTotal, nonliquidTotal } = useAssets();
@@ -227,6 +243,74 @@ export function useFinoChat() {
     refreshReminders();
   }
 
+  async function settleCard(actionId: string, status: "approved" | "rejected") {
+    let updatedMessageId: string | null = null;
+    let updatedAction: ChatAction | null = null;
+    setMessages((prev) =>
+      prev.map((m) => {
+        if (m.action?.pendingAction?.id !== actionId) return m;
+        updatedMessageId = m.id;
+        updatedAction = { ...m.action, pendingAction: { ...m.action!.pendingAction!, status } };
+        return { ...m, action: updatedAction };
+      })
+    );
+    // Persist the resolved status so reloading the page doesn't show Approve/Skip again
+    // for an action that's already been decided (the backend blocks re-approval regardless, but the UI should match).
+    if (updatedMessageId && user && isSupabaseConfigured) {
+      const { error: updateError } = await supabase.from("chat_messages").update({ action: updatedAction }).eq("id", updatedMessageId);
+      if (updateError) console.error("Failed to persist resolved action:", updateError.message);
+    }
+  }
+
+  async function appendAssistantNote(text: string, action?: ChatAction) {
+    const note: ChatMessage = { id: crypto.randomUUID(), role: "assistant", text, action };
+    setMessages((prev) => [...prev, note]);
+    await persistMessage(note);
+  }
+
+  /** Called directly from the Approve/Skip buttons — never goes through the chat model. */
+  async function resolveAction(action: PendingActionCard, approve: boolean) {
+    const { data, error: fnError } = await supabase.functions.invoke(approve ? "approve-action" : "reject-action", { body: { actionId: action.id } });
+    if (fnError) {
+      const body = fnError instanceof Object && "context" in fnError && (fnError as { context?: Response }).context instanceof Response
+        ? await (fnError as { context: Response }).context.clone().json().catch(() => null)
+        : null;
+      await appendAssistantNote(body?.error ?? t("chatErrorGeneric"));
+      return;
+    }
+
+    await settleCard(action.id, approve ? "approved" : "rejected");
+
+    if (!approve) {
+      await appendAssistantNote(t("actionSkipped"));
+      return;
+    }
+
+    const receipt = data?.receipt as { type: PendingActionType; amount?: number; merchant?: string; recipientName?: string; newBalance?: number } | undefined;
+    if (receipt?.type === "subscription_cancel") {
+      await appendAssistantNote(t("actionMerchantBlocked").replace("{merchant}", receipt.merchant ?? ""));
+    } else if (receipt?.type === "transfer") {
+      await appendAssistantNote(t("actionTransferSent").replace("{amount}", String(receipt.amount)).replace("{name}", receipt.recipientName ?? ""));
+    } else if (receipt?.type === "held_charge") {
+      await appendAssistantNote(t("actionChargePaid").replace("{merchant}", receipt.merchant ?? "").replace("{amount}", String(receipt.amount)));
+    }
+    refreshAccounts();
+  }
+
+  /** Demo control only: simulates a merchant trying to charge right now. */
+  async function triggerDemoCharge(merchant: string, amount: number) {
+    const { data, error: fnError } = await supabase.functions.invoke("demo-trigger-charge", { body: { merchant, amount } });
+    if (fnError) {
+      await appendAssistantNote(t("chatErrorGeneric"));
+      return;
+    }
+    if (data?.autoDeclined) {
+      await appendAssistantNote(t("actionAutoDeclined").replace("{merchant}", merchant));
+      return;
+    }
+    await appendAssistantNote(t("actionHeldChargePrompt").replace("{merchant}", merchant).replace("{amount}", String(amount)), { pendingAction: data.card });
+  }
+
   const showSuggestions = messages.length === 1 && messages[0].id === "welcome" && !loading;
 
   return {
@@ -240,5 +324,7 @@ export function useFinoChat() {
     sendMessage,
     showSuggestions,
     snapshot,
+    resolveAction,
+    triggerDemoCharge,
   };
 }
