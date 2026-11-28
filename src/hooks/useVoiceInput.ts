@@ -26,7 +26,9 @@ function getRecognitionCtor(): (new () => SpeechRecognitionLike) | null {
   return (w.SpeechRecognition || w.webkitSpeechRecognition || null) as (new () => SpeechRecognitionLike) | null;
 }
 
-export function useVoiceInput(lang: "ka" | "en", onFinalTranscript: (text: string) => void) {
+// Recognition always runs in English — Chrome's Georgian speech-to-text was unreliable in
+// testing — while Fino's system prompt always replies in Georgian regardless of input language.
+export function useVoiceInput(onFinalTranscript: (text: string) => void) {
   const [listening, setListening] = useState(false);
   const [supported, setSupported] = useState(true);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
@@ -46,7 +48,7 @@ export function useVoiceInput(lang: "ka" | "en", onFinalTranscript: (text: strin
       return;
     }
     const recognition = new Ctor();
-    recognition.lang = lang === "ka" ? "ka-GE" : "en-US";
+    recognition.lang = "en-US";
     recognition.interimResults = false;
     recognition.continuous = false;
 
@@ -62,7 +64,7 @@ export function useVoiceInput(lang: "ka" | "en", onFinalTranscript: (text: strin
     recognitionRef.current = recognition;
     setListening(true);
     recognition.start();
-  }, [lang, onFinalTranscript]);
+  }, [onFinalTranscript]);
 
   const toggle = useCallback(() => {
     if (listening) stop();

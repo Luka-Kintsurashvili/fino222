@@ -28,7 +28,7 @@ const MODE_EXPRESSION: Record<ChatMode, "content" | "hype" | "roast"> = {
 };
 
 export function ChatScreen() {
-  const { t, language } = useLanguage();
+  const { t } = useLanguage();
   const { mode, messages, historyLoaded, input, setInput, loading, error, sendMessage, showSuggestions, resolveAction, triggerDemoCharge } = useFinoChat();
   const { openSheet } = useQuickSheet();
   const { openDrawer } = useChartDrawer();
@@ -43,7 +43,7 @@ export function ChatScreen() {
     // oxlint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
-  const { listening, supported: voiceSupported, toggle: toggleVoice } = useVoiceInput(language, handleVoiceTranscript);
+  const { listening, supported: voiceSupported, toggle: toggleVoice } = useVoiceInput(handleVoiceTranscript);
 
   useEffect(() => {
     const prefill = (location.state as { prefillInput?: string } | null)?.prefillInput;
