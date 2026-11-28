@@ -275,7 +275,16 @@ export function useFinoChat() {
       const body = fnError instanceof Object && "context" in fnError && (fnError as { context?: Response }).context instanceof Response
         ? await (fnError as { context: Response }).context.clone().json().catch(() => null)
         : null;
-      await appendAssistantNote(body?.error ?? t("chatErrorGeneric"));
+      const message: string = body?.error ?? "";
+      // A stale card (resolved before this session loaded, or double-tapped) — reconcile
+      // the UI to match instead of surfacing the raw backend error as a chat message.
+      const alreadyMatch = /already (approved|rejected|expired)/.exec(message);
+      if (alreadyMatch) {
+        const resolved = alreadyMatch[1] === "approved" ? "approved" : "rejected";
+        await settleCard(action.id, resolved);
+        return;
+      }
+      await appendAssistantNote(message || t("chatErrorGeneric"));
       return;
     }
 
