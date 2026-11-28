@@ -182,6 +182,12 @@ export async function approvePendingAction(supabase: SupabaseClient, userId: str
   const { error: debitError } = await supabase.from("bank_accounts").update({ balance: newBalance }).eq("id", account.id);
   if (debitError) return { error: debitError.message };
 
+  // Mirror every real money movement into the regular expense list, so it shows up in the
+  // Wallet tab and counts toward budgets/history — not just a silent balance change.
+  const note = row.type === "transfer" ? `გადარიცხვა — ${row.recipient_name}` : (row.merchant as string);
+  const { error: txError } = await supabase.from("transactions").insert({ user_id: userId, type: "expense", amount, category: "other", note });
+  if (txError) console.error("Failed to record transaction for approved action:", txError.message);
+
   await markResolved(supabase, actionId, "approved");
   return {
     receipt: {
