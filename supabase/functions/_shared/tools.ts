@@ -281,12 +281,35 @@ async function checkLoanApprovalHandler(_supabase: SupabaseClient, _userId: stri
   };
 }
 
-async function detectRecurringPaymentsHandler(supabase: SupabaseClient, userId: string, _input: Record<string, unknown>): Promise<ToolResult> {
+async function detectRecurringPaymentsHandler(supabase: SupabaseClient, userId: string, input: Record<string, unknown>): Promise<ToolResult> {
+  const merchant = typeof input.merchant === "string" ? input.merchant.trim() : "";
+
   const { data: expenses, error: txError } = await supabase
     .from("transactions")
     .select("note, amount, date, category")
     .eq("type", "expense");
   if (txError) return { summary: `Error reading transactions: ${txError.message}` };
+
+  // A named lookup ("check my expenses for Netflix") searches directly, bypassing the
+  // generic scan's category/variance filters — the user named it, so showing the real
+  // (even messy) data honestly beats a blanket "nothing found" when something IS there.
+  if (merchant) {
+    const matches = (expenses ?? []).filter((e) => e.note.toLowerCase().includes(merchant.toLowerCase()));
+    if (matches.length === 0) {
+      return {
+        summary: `No real transactions found under "${merchant}" in the user's transaction history — there's nothing to base an amount or date on. Ask the user for the amount and day directly, or double-check the name.`,
+      };
+    }
+    const lines = matches
+      .slice()
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .map((e) => `${e.date}: ${e.amount} GEL`);
+    return {
+      summary: `Found ${matches.length} real transaction(s) under "${merchant}":\n${lines.join(
+        "\n"
+      )}\nThese are the only real data points. If the amount or day varies between them, say so honestly and ask the user which one to use for the recurring bill — never average or guess on your own.`,
+    };
+  }
 
   const { data: payments, error: payError } = await supabase.from("calendar_payments").select("name").eq("user_id", userId);
   if (payError) return { summary: `Error reading existing recurring payments: ${payError.message}` };
@@ -623,8 +646,16 @@ export const TOOLS: ToolDefinition[] = [
   {
     name: "detect_recurring_payments",
     description:
-      "Scans the user's own transaction history for a payment that repeats (same note, similar amount, similar day of month) across at least 2 different months — like rent or a subscription — and are not already tracked as a recurring bill. Use this when the user asks Fino to check their spending for recurring payments, or asks whether anything looks like a regular bill. This only DRAFTS a suggestion for the user to review and approve themselves — it never saves anything automatically.",
-    parameters: { type: "OBJECT", properties: {} },
+      "With no arguments, scans the user's own transaction history for a payment that repeats (same note, similar amount, similar day of month) across at least 2 different months — like rent or a subscription — and isn't already tracked as a recurring bill. Use this when the user asks Fino to check their spending for recurring payments in general. Pass merchant whenever the user names a specific merchant/subscription (e.g. 'check my expenses for Netflix', 'what do I usually pay for the gym') — this searches that name directly and reports the real matching transactions, even if the amount or day varies, instead of requiring a clean pattern. This only DRAFTS a suggestion (or reports raw data) for the user to review themselves — it never saves anything automatically.",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        merchant: {
+          type: "STRING",
+          description: "A specific merchant/subscription name to search for directly, e.g. 'Netflix'. Omit for a general scan across all transactions.",
+        },
+      },
+    },
     handler: detectRecurringPaymentsHandler,
   },
   {
