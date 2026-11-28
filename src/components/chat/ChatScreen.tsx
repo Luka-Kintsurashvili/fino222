@@ -43,7 +43,7 @@ export function ChatScreen() {
     // oxlint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
-  const { listening, supported: voiceSupported, toggle: toggleVoice } = useVoiceInput(handleVoiceTranscript);
+  const { listening, analyzing: voiceAnalyzing, supported: voiceSupported, toggle: toggleVoice } = useVoiceInput(handleVoiceTranscript);
 
   useEffect(() => {
     const prefill = (location.state as { prefillInput?: string } | null)?.prefillInput;
@@ -170,17 +170,21 @@ export function ChatScreen() {
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && sendMessage(input)}
-            placeholder={listening ? t("chatListening") : t("chatPlaceholder")}
-            disabled={loading || listening}
+            placeholder={listening ? t("chatListening") : voiceAnalyzing ? t("chatAnalyzing") : t("chatPlaceholder")}
+            disabled={loading || listening || voiceAnalyzing}
             className="w-full bg-transparent text-sm text-text-primary outline-none placeholder:text-text-muted disabled:opacity-60"
           />
           {voiceSupported && (
             <button
               onClick={toggleVoice}
-              disabled={loading}
-              title={listening ? t("chatListening") : undefined}
+              disabled={loading || voiceAnalyzing}
+              title={listening ? t("chatListening") : voiceAnalyzing ? t("chatAnalyzing") : undefined}
               className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-40 ${
-                listening ? "animate-pulse bg-danger text-white" : "bg-surface text-text-secondary hover:text-text-primary"
+                listening
+                  ? "animate-pulse bg-danger text-white"
+                  : voiceAnalyzing
+                    ? "animate-pulse bg-accent text-white"
+                    : "bg-surface text-text-secondary hover:text-text-primary"
               }`}
             >
               <Mic size={15} />

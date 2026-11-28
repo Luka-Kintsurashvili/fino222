@@ -352,6 +352,7 @@ export const translations = {
   chatModeRoast: { ka: "როასტი", en: "Roast" },
   chatPlaceholder: { ka: "დაწერე შეკითხვა...", en: "Ask me anything..." },
   chatListening: { ka: "გისმენ...", en: "Listening..." },
+  chatAnalyzing: { ka: "ვაანალიზებ...", en: "Analyzing..." },
   chatVoiceUnsupported: { ka: "ხმის შეყვანა ამ ბრაუზერში არ მუშაობს", en: "Voice input isn't supported in this browser" },
   chatWelcomeHype: {
     ka: "ჰეი! 🔥 მზად ვარ დაგეხმარო შენი ფინანსების დაპყრობაში. რას ვისაუბროთ დღეს?",
